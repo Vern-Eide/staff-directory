@@ -267,6 +267,8 @@ if ($is_script) {
 
 	// HTML
 	echo "  container.innerHTML = p.html || '';\n";
+	echo "  var loading = container.previousElementSibling;\n";
+	echo "  if (loading && loading.matches('h2.loading-section')) loading.style.setProperty('display', 'none', 'important');\n";
 	echo "  window.veStaffSuggestEdit = p.suggestEdit || {};\n";
 
 	// Helpers
