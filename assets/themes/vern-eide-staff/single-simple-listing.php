@@ -440,6 +440,8 @@ if ($is_script) {
 
 	// HTML
 	echo "  container.innerHTML = p.html || '';\n";
+	echo "  var loading = container.previousElementSibling;\n";
+	echo "  if (loading && loading.matches('h2.loading-section')) loading.style.setProperty('display', 'none', 'important');\n";
 
 	// Load JS sequentially then init lazy
 	echo "  function loadSeq(urls, i){\n";
