@@ -259,7 +259,9 @@ if(empty($htmlcontent)){
 /* SETS THE ABOVE HTML TO PHP VARIABLE */
     if ($type == "script") { 
         $scripthtml = $initaldependencies .' '. $htmlcontent;
+        echo '(function(){var veStaffLoading = document.currentScript && document.currentScript.previousElementSibling;';
         echo 'document.write('.$output.');';
+        echo 'if (veStaffLoading && veStaffLoading.matches("h2.loading-section")) veStaffLoading.style.setProperty("display", "none", "important");})();';
     } elseif ($post_type == 'display') {
 		// Local Site Viewing (Admin View)
 		//Ve_Staff_Public::ve_staff_dequeue_scripts();
