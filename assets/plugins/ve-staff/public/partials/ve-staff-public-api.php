@@ -156,21 +156,32 @@ class Ve_Staff_API {
 			}
 		}
 
-		// Extract parameters from Normal Staff Request (Not ID or Email)
+		return $this->get_staff_collection($request, $fields, false);
+	}
+
+	public function get_staff_contact($request) {
+		return $this->get_staff_collection($request, $request->get_param('fields') ?? 'default', true);
+	}
+
+	// Profiles and contacts use the same filters, but must never share cached data.
+	private function get_staff_collection($request, $fields, $contacts) {
 		$locations = $request->get_param('locations') ?? 'all';
 		$excludedlocations = $request->get_param('excludedlocations') ?? 'none';
 		$departments = $request->get_param('departments') ?? 'all';
-		$excludedepartments = $request->get_param('excludedepartments') ?? 'none';
+		$excluded_departments = $request->get_param('excludedepartments') ?? 'none';
 		$orderby = $request->get_param('orderby') ?? 'default';
 		$cache = $request->get_param('cache') ?? 'true';
 		
 		if($cache == 'true'){
-			// Create a unique key for caching
-			$unique_key = 'staff_api_request_' . md5("fields={$fields}_locations={$locations}_excludedlocations={$excludedlocations}_departments={$departments}_excludedepartments={$excludeddepartments}_orderby={$orderby}");
+			// Version the keys so entries created without department exclusions cannot match.
+			$unique_key = 've_staff_collection_v2_' . md5(wp_json_encode([
+				$contacts, $fields, $locations, $excludedlocations,
+				$departments, $excluded_departments, $orderby,
+			]));
 
 			// Check for cached data
 			$cached_data = get_transient($unique_key);
-			if ($cached_data) {
+			if (false !== $cached_data) {
 				return new WP_REST_Response($cached_data, 200);
 			}
 		}
@@ -179,7 +190,7 @@ class Ve_Staff_API {
 		$location_ids = $locations !== 'all' ? explode(',', $locations) : [];
 		$excluded_location_ids = $excludedlocations !== 'none' ? explode(',', $excludedlocations) : [];
 		$department_ids = $departments !== 'all' ? explode(',', $departments) : [];
-		$excluded_department_ids = $excludedepartments !== 'none' ? explode(',', $excludedepartments) : [];
+		$excluded_department_ids = $excluded_departments !== 'none' ? explode(',', $excluded_departments) : [];
 
 		$args = array(
 			'post_type' => 'staff',
@@ -230,7 +241,9 @@ class Ve_Staff_API {
 		$data = array();
 
 		foreach ($posts as $post) {
-			$data[] = $this->prepare_staff_data($post, $fields);
+			$data[] = $contacts
+				? $this->prepare_staff_contact_data($post, $fields)
+				: $this->prepare_staff_data($post, $fields);
 		}
 		
 		$orderby = $request->get_param('orderby');
@@ -273,66 +286,58 @@ class Ve_Staff_API {
 	}
 	
 	public function get_listed_staff($request) {
-		$list_id = $request['id'];
-		$list_post = get_post($list_id);
+		$list_id = (int) $request['id'];
+		$list_post = $list_id > 0 ? get_post($list_id) : null;
+		if (!$list_post || $list_post->post_type !== 'listing') {
+			return new WP_REST_Response(['message' => 'Staff list not found'], 404);
+		}
 
-		// Get Listing Post Data
-		$list_title = $list_post->post_title;
+		// Read ACF once with the actual list ID. Never run an unrestricted query on lookup failure.
 		$list_settings = get_fields($list_id);
-
-		// Prepare additional parameters for get_staff based on list settings
-		$additional_params = [];
-		if (isset($list_settings['listing_locations'])) {
-			$additional_params['locations'] = implode(',', $list_settings['listing_locations']);
-		}
-		if (isset($list_settings['listing_excluded_departments'])) {
-			$additional_params['departments'] = implode(',', $list_settings['listing_excluded_departments']);
+		if (!is_array($list_settings) || !$list_settings) {
+			return new WP_REST_Response(['message' => 'Staff list settings unavailable'], 500);
 		}
 
-		// Adjust internal or external data visibility based on 'internal_page' field
-		$fields = $list_settings['internal_page'] ? 'internal' : 'external';
-
-		// Fetch staff data
-		$staff_data = $this->get_lists_staff_data($additional_params, $fields);
-
-		// Include list settings at the beginning of the response
-		$response_data = array(
-			'title' => $list_title,
+		return new WP_REST_Response([
+			'title' => $list_post->post_title,
 			'list_settings' => $list_settings,
-			'staff' => $staff_data
-		);
-
-		return new WP_REST_Response($response_data, 200);
+			'staff' => $this->get_lists_staff_data($list_settings),
+		], 200);
 	}
 
-	private function get_lists_staff_data($post_id, $additional_params) {
-		$list_settings = get_fields($post_id);
-		$fields = $list_settings['internal_page'] ? 'internal' : 'external';
-
+	private function get_lists_staff_data(array $list_settings) {
+		$internal = !empty($list_settings['internal_page']);
+		$fields = $internal ? 'internal' : 'external';
 		$args = [
 			'post_type' => 'staff',
-			'posts_per_page' => -1, // Fetch all posts
-			'tax_query' => array('relation' => 'AND') // Initialize tax query
+			'post_status' => 'publish',
+			'posts_per_page' => -1,
 		];
 
-		// Add location filter if provided
-		if (!empty($additional_params['locations'])) {
-			$args['tax_query'][] = array(
+		// ACF returns arrays of term IDs. Unchecked filters apply to all terms.
+		if (!empty($list_settings['listing_locations'])) {
+			$args['tax_query'][] = [
 				'taxonomy' => 'location',
 				'field' => 'term_id',
-				'terms' => explode(',', $additional_params['locations']),
-				'include_children' => false
-			);
+				'terms' => $list_settings['listing_locations'],
+				'include_children' => false,
+			];
 		}
-
-		// Handle excluded departments
-		if ($list_settings['listing_excluded_departments']) {
-			$excluded_departments = $list_settings['listing_excluded_departments'];
+		if (!empty($list_settings['listing_excluded_departments'])) {
 			$args['tax_query'][] = [
 				'taxonomy' => 'department',
 				'field' => 'term_id',
-				'terms' => $excluded_departments,
-				'operator' => 'NOT IN'
+				'terms' => $list_settings['listing_excluded_departments'],
+				'operator' => 'NOT IN',
+			];
+		}
+
+		// Match the external listing template, including older profiles without a saved flag.
+		if (!$internal && empty($list_settings['listing_web_visible_bypass'])) {
+			$args['meta_query'] = [
+				'relation' => 'OR',
+				['key' => 'website_visible', 'value' => '1', 'compare' => '='],
+				['key' => 'website_visible', 'compare' => 'NOT EXISTS'],
 			];
 		}
 
@@ -351,23 +356,13 @@ class Ve_Staff_API {
 				$staff_data['department'] = null;
 			}
 			if (isset($list_settings['listing_show_full_name']) && !$list_settings['listing_show_full_name']) {
-				$staff_data['full_name'] = null;
-				// Modify 'full_name' to only show the first name
-			}
-			if (isset($list_settings['listing_show_full_last_name']) && !$list_settings['listing_show_full_last_name']) {
-				// Split full_name to get first and last names
-				$names = explode(' ', $staff_data['full_name']);
-				$firstName = $names[0];
-				$lastName = $names[1] ?? '';
-
-				// Modify last_name to only show the first letter followed by a period
-				$modifiedLastName = $lastName ? substr($lastName, 0, 1) . '.' : '';
-
-				// Replace last_name in full_name with modified last name
-				$staff_data['full_name'] = $firstName . ' ' . $modifiedLastName;
-
-				// Update last_name field
-				$staff_data['last_name'] = $modifiedLastName;
+				$staff_data['full_name'] = $staff_data['first_name'];
+				$staff_data['last_name'] = null;
+			} elseif (isset($list_settings['listing_show_full_last_name']) && !$list_settings['listing_show_full_last_name']) {
+				$last = trim((string) $staff_data['last_name']);
+				$initial = preg_match('/^./u', $last, $matches) ? $matches[0] . '.' : '';
+				$staff_data['last_name'] = $initial;
+				$staff_data['full_name'] = trim($staff_data['first_name'] . ' ' . $initial);
 			}
 			if (isset($list_settings['listing_show_titles']) && !$list_settings['listing_show_titles']) {
 				$staff_data['title'] = null;
@@ -823,124 +818,6 @@ class Ve_Staff_API {
 			return strcmp($a['label'], $b['label']);
 		});
 
-		return new WP_REST_Response($data, 200);
-	}
-	
-	public function get_staff_contact($request) {
-		// Extract parameters
-		$fields = $request->get_param('fields') ?? 'default';
-		$locations = $request->get_param('locations') ?? 'all';
-		$excludedlocations = $request->get_param('excludedlocations') ?? 'none';
-		$departments = $request->get_param('departments') ?? 'all';
-		$excludedepartments = $request->get_param('excludedepartments') ?? 'none';
-		$orderby = $request->get_param('orderby') ?? 'default';
-		$cache = $request->get_param('cache') ?? 'true';
-		
-		if($cache == 'true'){
-			// Create a unique key for caching
-			$unique_key = 'staff_contact_api_request_' . md5("fields={$fields}_locations={$locations}_excludedlocations={$excludedlocations}_departments={$departments}_excludedepartments={$excludeddepartments}_orderby={$orderby}");
-
-			// Check for cached data
-			$cached_data = get_transient($unique_key);
-			if ($cached_data) {
-				return new WP_REST_Response($cached_data, 200);
-			}
-		}
-		
-		// Convert comma-separated string to arrays
-		$location_ids = $locations !== 'all' ? explode(',', $locations) : [];
-		$excluded_location_ids = $excludedlocations !== 'none' ? explode(',', $excludedlocations) : [];
-		$department_ids = $departments !== 'all' ? explode(',', $departments) : [];
-		$excluded_department_ids = $excludedepartments !== 'none' ? explode(',', $excludedepartments) : [];
-
-		$args = array(
-			'post_type' => 'staff',
-			'posts_per_page' => -1,
-			'tax_query' => array('relation' => 'AND')
-		);
-
-		// Add filters
-		if (!empty($location_ids)) {
-			$args['tax_query'][] = array(
-				'taxonomy' => 'location',
-				'field' => 'term_id',
-				'terms' => $location_ids,
-				'include_children' => false
-			);
-		}
-		if (!empty($excluded_location_ids)) {
-			$args['tax_query'][] = array(
-				'taxonomy' => 'location',
-				'field' => 'term_id',
-				'terms' => $excluded_location_ids,
-				'operator' => 'NOT IN'
-			);
-		}
-		if (!empty($department_ids)) {
-			$args['tax_query'][] = array(
-				'taxonomy' => 'department',
-				'field' => 'term_id',
-				'terms' => $department_ids,
-				'include_children' => false
-			);
-		}
-		if (!empty($excluded_department_ids)) {
-			$args['tax_query'][] = array(
-				'taxonomy' => 'department',
-				'field' => 'term_id',
-				'terms' => $excluded_department_ids,
-				'operator' => 'NOT IN'
-			);
-		}
-
-		// Remove tax query if no filters are set
-		if (empty($location_ids) && empty($excluded_location_ids) && empty($department_ids) && empty($excluded_department_ids)) {
-			unset($args['tax_query']);
-		}
-
-		$posts = get_posts($args);
-		$data = array();
-
-		foreach ($posts as $post) {
-			$data[] = $this->prepare_staff_contact_data($post, $fields);
-		}
-		
-		$orderby = $request->get_param('orderby');
-		$orderby_criteria = !empty($orderby) ? explode(',', $orderby) : [];
-		if (!empty($orderby)) {
-			usort($data, function($a, $b) use ($orderby_criteria) {
-				foreach ($orderby_criteria as $criteria) {
-					switch ($criteria) {
-						case 'name':
-							$result = strcmp($a['full_name'] ?? '', $b['full_name'] ?? '');
-							break;
-						case 'location':
-							$locA = is_array($a['primary_location']) ? ($a['primary_location']['name'] ?? '') : ($a['primary_location'] ?? '');
-							$locB = is_array($b['primary_location']) ? ($b['primary_location']['name'] ?? '') : ($b['primary_location'] ?? '');
-							$result = strcmp($locA, $locB);
-							break;
-						case 'department':
-							$deptA = is_array($a['department']) ? ($a['department']['name'] ?? '') : ($a['department'] ?? '');
-							$deptB = is_array($b['department']) ? ($b['department']['name'] ?? '') : ($b['department'] ?? '');
-							$result = strcmp($deptA, $deptB);
-							break;
-						default:
-							$result = 0;
-							break;
-					}
-					if ($result !== 0) {
-						return $result;
-					}
-				}
-				return 0; // If all criteria are equal
-			});
-		}
-		
-		// Cache the response
-		if($cache == 'true'){
-    		set_transient($unique_key, $data, HOUR_IN_SECONDS); // Adjust the duration as needed
-		}
-		
 		return new WP_REST_Response($data, 200);
 	}
 	

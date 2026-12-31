@@ -56,9 +56,56 @@ class Ve_Staff_Public {
 		add_action('wp_enqueue_scripts', array( $this, 've_staff_dequeue_scripts' ), 100);
 		add_action('wp_footer', array( $this, 'log_enqueued_assets_for_admins' ),999);
 		
+		add_action( 'parse_request', array( $this, 'serve_api_docs' ), 0 );
+
 		// Plugin Public Partials
 		$this->publicPartials();
 
+	}
+
+	/**
+	 * Serve an unlisted, site-relative URL before WordPress runs its post query.
+	 * No page, rewrite flush, REST index entry or theme navigation is needed.
+	 */
+	public function serve_api_docs( $wp ) {
+		$path = trim( $wp->request, '/' );
+		$base = 'dev/api-docs';
+		if ( $path !== $base && 0 !== strpos( $path, $base . '/' ) ) {
+			return;
+		}
+
+		nocache_headers();
+		header( 'X-Robots-Tag: noindex, nofollow, noarchive, nosnippet' );
+		header( 'Referrer-Policy: no-referrer' );
+		header( 'Content-Type: text/html; charset=UTF-8' );
+
+		// This repository is public. Derive the unlisted URL only on the site.
+		// Rotating WordPress auth salts invalidates previously shared links.
+		$token = wp_hash( 've-staff-api-docs|' . get_current_blog_id(), 'auth' );
+		$shared = $base . '/' . $token;
+		$shortcut = $path === $base && current_user_can( 'manage_options' );
+		if ( ! $shortcut && ! hash_equals( $shared, $path ) ) {
+			status_header( 404 );
+			exit;
+		}
+
+		$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+		if ( ! in_array( $method, array( 'GET', 'HEAD' ), true ) ) {
+			status_header( 405 );
+			header( 'Allow: GET, HEAD' );
+			exit;
+		}
+
+		if ( $shortcut ) {
+			wp_safe_redirect( home_url( '/' . $shared . '/' ) );
+			exit;
+		}
+
+		status_header( 200 );
+		if ( 'GET' === $method ) {
+			require __DIR__ . '/partials/api-docs.php';
+		}
+		exit;
 	}
 
 	/**
