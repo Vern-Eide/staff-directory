@@ -30,7 +30,7 @@ $filters = [
 	'departments' => 'Comma-separated department IDs or all (default). This filter combines with locations using AND.',
 	'excludedepartments' => 'Department IDs to omit, separated by commas. Default is none.',
 	'orderby' => 'Sort ascending by name, location or department. Combine in priority order, for example location,name.',
-	'cache' => 'Defaults to true for one hour. Use false to bypass the cache, especially when changing department exclusions.',
+	'cache' => 'Defaults to true for one hour. Each combination of filters and field set is cached separately. Use false to bypass the cache.',
 ];
 $modes = 'Choose default, basic, detail, external, internal or all. See field sets for the differences.';
 $access = 'WordPress';
@@ -105,9 +105,9 @@ return [
 		],
 		'lists' => [
 			'title' => 'Staff list by ID', 'path' => '/lists/{id}', 'access' => $access,
-			'summary' => 'Returns a list title, saved settings and staff. The example is abbreviated. Use a known list ID. There is no REST collection at /lists/. For list discovery, see the SharePoint catalog.',
-			'params' => [ 'id' => 'Required in the path. Use a numeric Staff List post ID, separate from staff and location IDs.' ],
-			'note' => 'The current handler passes the wrong arguments to its staff query. Location, department and display settings may differ from the rendered list. Verify membership and visibility before publishing any results.',
+			'summary' => 'Returns a list title, saved settings and staff. The example is abbreviated. Missing or non-Staff List IDs return 404. Unavailable settings return 500. There is no REST collection at /lists/. For list discovery, see the SharePoint catalog.',
+			'params' => [ 'id' => 'Required in the path. Use a numeric Staff List post ID. For Simple Lists use the List JSON view.' ],
+			'note' => 'Only published staff matching the selected locations and outside the excluded departments are returned. Empty selections leave that filter open. External lists respect web visibility unless the list enables its override. Only internal lists use internal fields.',
 			'url' => $rest . 'lists/206',
 			'response' => [
 				'title' => 'North Service',
