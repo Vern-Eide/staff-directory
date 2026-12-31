@@ -288,6 +288,13 @@ test('actual Select2 supports OR within a field, AND across fields, pills and re
   root.querySelector('[data-ve-staff-filters-open]').click();
   $(location).select2('open');
   assert.ok(location.closest('.ve-staff-filters').querySelector('.select2-results'));
+  assert.ok($(location).data('select2').isOpen());
+  $(department).select2('open');
+  assert.equal($(location).data('select2').isOpen(),false);
+  assert.ok($(department).data('select2').isOpen());
+  assert.deepEqual(Array.from(location.selectedOptions, option=>option.value),['002']);
+  location.closest('.ve-staff-filters').querySelector('#resetFilterBtn').focus();
+  assert.equal($(department).data('select2').isOpen(),false);
   location.closest('.ve-staff-filters').querySelector('#resetFilterBtn').click();
   assert.equal(location.selectedOptions.length,0); assert.equal(department.selectedOptions.length,0);
   assert.equal(root.querySelectorAll('.employee-tile:not(.ve-hidden)').length,3);

@@ -326,16 +326,33 @@
     var status = document.createElement('p'); status.className = 've-select2-status'; status.setAttribute('role', 'status'); panel.appendChild(status);
     function setup($) {
       if (root.__veStaffDisposed) return;
+      function closeOtherFields(activeField) {
+        fields.forEach(function (otherField) {
+          var other = $(otherField);
+          var instance = other.data('select2');
+          if (otherField !== activeField && instance && instance.isOpen()) other.select2('close');
+        });
+      }
+      function closeOnOtherFocus(event) {
+        var insideSelect = fields.some(function (field) {
+          var instance = $(field).data('select2');
+          return instance && (instance.$container[0].contains(event.target) || instance.$dropdown[0].contains(event.target));
+        });
+        if (!insideSelect) closeOtherFields(null);
+      }
+      panel.addEventListener('focusin', closeOnOtherFocus);
       fields.forEach(function (field) {
         var label = field.getAttribute('aria-label') || field.id;
         var control = $(field);
         control.select2({ width: '100%', dropdownParent: $(panel), closeOnSelect: false, placeholder: 'All ' + label.toLowerCase(), allowClear: true });
+        control.on('select2:opening.veDirectory', function () { closeOtherFields(field); });
         control.on('change.veDirectory', function () { applyFilters(root); });
         field.__veRefreshMulti = function () { control.trigger('change.select2'); };
         // Label the generated search input, not only the hidden native select.
         var input = control.data('select2').$container.find('input'); input.attr('aria-label', label + ' — select one or more');
       });
       root.__veStaffDisposeSelect2 = function () {
+        panel.removeEventListener('focusin', closeOnOtherFocus);
         fields.forEach(function (field) { var control = $(field); control.off('.veDirectory'); if (control.data('select2')) control.select2('destroy'); delete field.__veRefreshMulti; });
       };
     }
